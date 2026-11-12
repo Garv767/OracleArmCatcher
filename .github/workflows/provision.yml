@@ -31,12 +31,12 @@ jobs:
 
       - name: Attempt Provisioning
         env:
-          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
-          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
-          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
-          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
-          OCI_REGION: ${{ secrets.OCI_REGION || 'ap-hyderabad-1' }}
-          SSH_PUBLIC_KEY: ${{ secrets.SSH_PUBLIC_KEY }}
+          OCI_USER_OCID: ${{ vars.OCI_USER_OCID || secrets.OCI_USER_OCID }}
+          OCI_TENANCY_OCID: ${{ vars.OCI_TENANCY_OCID || secrets.OCI_TENANCY_OCID }}
+          OCI_FINGERPRINT: ${{ vars.OCI_FINGERPRINT || secrets.OCI_FINGERPRINT }}
+          OCI_PRIVATE_KEY: ${{ vars.OCI_PRIVATE_KEY || secrets.OCI_PRIVATE_KEY }}
+          OCI_REGION: ${{ vars.OCI_REGION || secrets.OCI_REGION || 'ap-hyderabad-1' }}
+          SSH_PUBLIC_KEY: ${{ vars.SSH_PUBLIC_KEY || secrets.SSH_PUBLIC_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python launch.py

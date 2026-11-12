@@ -17,13 +17,17 @@ from oci.core.models import (
     InstanceSourceViaImageDetails,
 )
 
-# Configuration from Environment Variables
+# Configuration from Environment Variables (supports GitHub vars and secrets)
 USER_OCID = os.environ.get("OCI_USER_OCID", "").strip()
 TENANCY_OCID = os.environ.get("OCI_TENANCY_OCID", "").strip()
 FINGERPRINT = os.environ.get("OCI_FINGERPRINT", "").strip()
 PRIVATE_KEY = os.environ.get("OCI_PRIVATE_KEY", "").strip()
 REGION = os.environ.get("OCI_REGION", "ap-hyderabad-1").strip()
 SSH_PUBLIC_KEY = os.environ.get("SSH_PUBLIC_KEY", "").strip()
+
+# Format PEM private key if newlines got escaped
+if "\\n" in PRIVATE_KEY and "\n" not in PRIVATE_KEY:
+    PRIVATE_KEY = PRIVATE_KEY.replace("\\n", "\n")
 
 # Target Machine Specs (Always Free Ampere A1)
 SHAPE = "VM.Standard.A1.Flex"
@@ -46,7 +50,7 @@ def validate_config():
     if not PRIVATE_KEY: missing.append("OCI_PRIVATE_KEY")
     if not SSH_PUBLIC_KEY: missing.append("SSH_PUBLIC_KEY")
     if missing:
-        print(f"❌ Missing required environment secrets: {', '.join(missing)}")
+        print(f"❌ Missing required environment variables/secrets: {', '.join(missing)}")
         sys.exit(1)
 
 
@@ -69,7 +73,6 @@ def get_availability_domain(identity_client, compartment_id):
     ads = identity_client.list_availability_domains(compartment_id).data
     if not ads:
         raise RuntimeError("No availability domains found in region.")
-    # In 1-AD regions like Hyderabad, there is only one AD.
     selected_ad = ads[0].name
     print(f"📍 Target Availability Domain: {selected_ad}")
     return selected_ad
@@ -80,7 +83,6 @@ def get_default_public_subnet(network_client, compartment_id):
     if not subnets:
         raise RuntimeError("No subnets found. Please ensure you have a Virtual Cloud Network (VCN) with a public subnet.")
     
-    # Prefer public subnet
     for s in subnets:
         if not s.prohibit_public_ip_on_vnic:
             print(f"🌐 Using Public Subnet: {s.display_name} ({s.id})")
@@ -100,7 +102,6 @@ def get_ubuntu_arm_image(compute_client, compartment_id):
     ).data
     
     if not images:
-        # Fallback to any Ubuntu aarch64 image
         images = compute_client.list_images(
             compartment_id,
             shape=SHAPE,
@@ -124,7 +125,6 @@ def notify_github_success(public_ip, instance_id):
         "X-GitHub-Api-Version": "2022-11-28",
     }
     
-    # 1. Create an issue to trigger email notification to the user
     issue_url = f"{GITHUB_API_URL}/repos/{GITHUB_REPOSITORY}/issues"
     body = (
         f"## 🎉 Your Always Free Oracle Cloud Server is Live!\n\n"
@@ -133,16 +133,16 @@ def notify_github_success(public_ip, instance_id):
         f"- **Shape:** `{SHAPE}` (2 OCPUs, 12 GB RAM, 200 GB Storage)\n"
         f"- **Default User:** `ubuntu`\n\n"
         f"### How to Connect:\n"
-        f"Run this in PowerShell / Terminal:\n"
+        f"Run this in PowerShell / Terminal on your laptop:\n"
         f"```bash\n"
         f"ssh -i ~/.ssh/oracle_arm ubuntu@{public_ip}\n"
         f"```\n\n"
-        f"*Note: Remember to disable this GitHub Actions workflow now so it stops scheduled runs.*"
+        f"*Note: You can now disable this GitHub Actions workflow under the Actions tab.*"
     )
     try:
         res = requests.post(issue_url, headers=headers, json={"title": "🎉 Oracle Cloud Server Provisioned Successfully!", "body": body})
         if res.status_code == 201:
-            print("📬 Notification issue created on GitHub (email dispatched to you)!")
+            print("📬 Notification issue created on GitHub (email dispatched to your email)!")
     except Exception as e:
         print(f"Failed to post GitHub notification issue: {e}")
 
@@ -184,7 +184,6 @@ def try_launch_instance():
         instance = response.data
         print(f"✅ Success! Instance created! State: {instance.lifecycle_state}, OCID: {instance.id}")
         
-        # Wait a moment to fetch the public IP
         time.sleep(15)
         public_ip = "Pending (check OCI Console)"
         try:
@@ -216,7 +215,6 @@ def try_launch_instance():
 
 
 if __name__ == "__main__":
-    # Attempt up to 3 times spaced 30 seconds apart in this workflow run
     for attempt in range(1, 4):
         print(f"\n--- Provision Attempt {attempt}/3 ---")
         success = try_launch_instance()
