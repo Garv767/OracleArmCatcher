@@ -2,8 +2,8 @@ name: "Retry Provision Oracle ARM Instance"
 
 on:
   schedule:
-    # Run every 15 minutes
-    - cron: "*/15 * * * *"
+    # Runs every 10 minutes at off-peak minutes to avoid GitHub Actions global queue congestion
+    - cron: "4,14,24,34,44,54 * * * *"
   workflow_dispatch: # Allows manual trigger anytime from GitHub UI
 
 permissions:
@@ -27,7 +27,7 @@ jobs:
       - name: Install Dependencies
         run: |
           pip install --upgrade pip
-          pip install oci requests
+          pip install -r requirements.txt
 
       - name: Attempt Provisioning
         env:
