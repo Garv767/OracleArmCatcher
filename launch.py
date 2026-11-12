@@ -147,7 +147,7 @@ def notify_github_success(public_ip, instance_id):
         print(f"Failed to post GitHub notification issue: {e}")
 
 
-def try_launch_instance():
+def launch():
     validate_config()
     compute_client, network_client, identity_client = get_oci_client()
     compartment_id = TENANCY_OCID
@@ -201,10 +201,10 @@ def try_launch_instance():
 
     except oci.exceptions.ServiceError as e:
         if "Out of host capacity" in e.message or e.status == 500 or "InternalError" in e.code:
-            print(f"⏳ Host out of capacity in {REGION} ({ad}). Will retry on schedule.")
+            print(f"⏳ Host out of capacity in {REGION} ({ad}). Will retry on next scheduled run.")
             return False
         elif "LimitExceeded" in e.code or "TooManyRequests" in e.code:
-            print(f"⚠️ Limit or rate reached: {e.message}")
+            print(f"⚠️ Limit or rate reached: {e.message}. Will retry on next scheduled run.")
             return False
         else:
             print(f"❌ OCI Service Error ({e.status} / {e.code}): {e.message}")
@@ -215,11 +215,4 @@ def try_launch_instance():
 
 
 if __name__ == "__main__":
-    for attempt in range(1, 4):
-        print(f"\n--- Provision Attempt {attempt}/3 ---")
-        success = try_launch_instance()
-        if success:
-            sys.exit(0)
-        if attempt < 3:
-            time.sleep(30)
-    sys.exit(0)
+    launch()
