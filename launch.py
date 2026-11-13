@@ -1,6 +1,6 @@
 """
 Oracle Cloud Infrastructure (OCI) Free Ampere A1 Auto-Provisioner
-Designed for GitHub Actions - 24/7 background retry until capacity opens up.
+Designed for GitHub Actions - loops for up to 25 attempts (~25 minutes) per run.
 """
 
 import os
@@ -147,7 +147,7 @@ def notify_github_success(public_ip, instance_id):
         print(f"Failed to post GitHub notification issue: {e}")
 
 
-def launch():
+def run_batch(max_attempts=25, delay_seconds=60):
     validate_config()
     compute_client, network_client, identity_client = get_oci_client()
     compartment_id = TENANCY_OCID
@@ -178,41 +178,47 @@ def launch():
         },
     )
 
-    print(f"🚀 Attempting to provision {SHAPE} ({OCPUS} OCPU, {MEMORY_IN_GBS} GB RAM)...")
-    try:
-        response = compute_client.launch_instance(launch_details)
-        instance = response.data
-        print(f"✅ Success! Instance created! State: {instance.lifecycle_state}, OCID: {instance.id}")
-        
-        time.sleep(15)
-        public_ip = "Pending (check OCI Console)"
+    print(f"🚀 Starting provision batch of up to {max_attempts} attempts (every {delay_seconds}s)...")
+    for attempt in range(1, max_attempts + 1):
+        timestamp = time.strftime("%X")
+        print(f"[{timestamp}] Attempt #{attempt}/{max_attempts}: Requesting {SHAPE}...", end=" ", flush=True)
         try:
-            vnics = compute_client.list_vnic_attachments(compartment_id, instance_id=instance.id).data
-            if vnics:
-                vnic = network_client.get_vnic(vnics[0].vnic_id).data
-                if vnic.public_ip:
-                    public_ip = vnic.public_ip
+            response = compute_client.launch_instance(launch_details)
+            instance = response.data
+            print(f"\n✅ SUCCESS! Instance created! State: {instance.lifecycle_state}, OCID: {instance.id}")
+            
+            time.sleep(15)
+            public_ip = "Pending (check OCI Console)"
+            try:
+                vnics = compute_client.list_vnic_attachments(compartment_id, instance_id=instance.id).data
+                if vnics:
+                    vnic = network_client.get_vnic(vnics[0].vnic_id).data
+                    if vnic.public_ip:
+                        public_ip = vnic.public_ip
+            except Exception as e:
+                print(f"Could not immediately read public IP: {e}")
+
+            print(f"🎉 Instance Public IP: {public_ip}")
+            notify_github_success(public_ip, instance.id)
+            return True
+
+        except oci.exceptions.ServiceError as e:
+            if "Out of host capacity" in e.message or e.status == 500 or "InternalError" in e.code:
+                print(f"⏳ Host full. Retrying in {delay_seconds}s...")
+            elif "LimitExceeded" in e.code or "TooManyRequests" in e.code:
+                print(f"⚠️ Rate limit. Waiting {delay_seconds * 2}s...")
+                time.sleep(delay_seconds)
+            else:
+                print(f"\n❌ OCI Service Error ({e.status} / {e.code}): {e.message}")
         except Exception as e:
-            print(f"Could not immediately read public IP: {e}")
+            print(f"\n❌ Unexpected error: {e}")
 
-        print(f"🎉 Instance Public IP: {public_ip}")
-        notify_github_success(public_ip, instance.id)
-        return True
+        if attempt < max_attempts:
+            time.sleep(delay_seconds)
 
-    except oci.exceptions.ServiceError as e:
-        if "Out of host capacity" in e.message or e.status == 500 or "InternalError" in e.code:
-            print(f"⏳ Host out of capacity in {REGION} ({ad}). Will retry on next scheduled run.")
-            return False
-        elif "LimitExceeded" in e.code or "TooManyRequests" in e.code:
-            print(f"⚠️ Limit or rate reached: {e.message}. Will retry on next scheduled run.")
-            return False
-        else:
-            print(f"❌ OCI Service Error ({e.status} / {e.code}): {e.message}")
-            return False
-    except Exception as e:
-        print(f"❌ Unexpected error: {e}")
-        return False
+    print(f"\nCompleted {max_attempts} attempts in this run. Exiting cleanly until next run.")
+    return False
 
 
 if __name__ == "__main__":
-    launch()
+    run_batch(max_attempts=25, delay_seconds=60)
