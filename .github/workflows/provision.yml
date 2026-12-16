@@ -2,9 +2,19 @@ name: "Retry Provision Oracle ARM Instance"
 
 on:
   schedule:
-    # Runs every 10 minutes at off-peak minutes to avoid GitHub Actions global queue congestion
-    - cron: "4,14,24,34,44,54 * * * *"
+    # Every 6 hours. Each run polls for ~5h40m (see MAX_RUNTIME_MINUTES / job timeout below),
+    # so back-to-back runs give near-continuous coverage. A low-frequency cron like this is
+    # honored far more reliably by GitHub than a sub-hourly one (which GitHub silently drops).
+    # NOTE: near-continuous runs are only affordable on a PUBLIC repo (unlimited free minutes).
+    - cron: "0 */6 * * *"
   workflow_dispatch: # Allows manual trigger anytime from GitHub UI
+
+# Only one provision run at a time. New scheduled triggers queue behind the running one and
+# start as soon as it finishes, so coverage stays continuous and heals itself if a cron tick
+# is dropped, without piling up concurrent runners.
+concurrency:
+  group: provision-oracle
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -14,6 +24,8 @@ permissions:
 jobs:
   provision:
     runs-on: ubuntu-latest
+    # GitHub's hard cap for a hosted job is 360 min; stay just under it.
+    timeout-minutes: 350
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -38,5 +50,9 @@ jobs:
           OCI_REGION: ${{ vars.OCI_REGION || secrets.OCI_REGION || 'ap-hyderabad-1' }}
           SSH_PUBLIC_KEY: ${{ vars.SSH_PUBLIC_KEY || secrets.SSH_PUBLIC_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # How long each run keeps polling. Keep this a bit under the job timeout above.
+          MAX_RUNTIME_MINUTES: ${{ vars.MAX_RUNTIME_MINUTES || '340' }}
+          # Seconds between attempts (rate-limit friendly).
+          DELAY_SECONDS: ${{ vars.DELAY_SECONDS || '60' }}
         run: |
           python launch.py
