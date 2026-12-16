@@ -1,6 +1,7 @@
 """
 Oracle Cloud Infrastructure (OCI) Free Ampere A1 Auto-Provisioner
-Designed for GitHub Actions - loops for up to 25 attempts (~25 minutes) per run.
+Designed for GitHub Actions - polls continuously for up to MAX_RUNTIME_MINUTES per run
+(default ~5h40m), so back-to-back scheduled runs give near-continuous coverage.
 """
 
 import os
@@ -115,6 +116,18 @@ def get_ubuntu_arm_image(compute_client, compartment_id):
     return selected.id
 
 
+def set_github_output(name, value):
+    """Expose a result to later workflow steps via $GITHUB_OUTPUT (no-op locally)."""
+    out_path = os.environ.get("GITHUB_OUTPUT")
+    if not out_path:
+        return
+    try:
+        with open(out_path, "a", encoding="utf-8") as fh:
+            fh.write(f"{name}={value}\n")
+    except Exception as e:
+        print(f"Could not write GITHUB_OUTPUT: {e}")
+
+
 def notify_github_success(public_ip, instance_id):
     if not (GITHUB_REPOSITORY and GITHUB_TOKEN):
         return
@@ -147,7 +160,7 @@ def notify_github_success(public_ip, instance_id):
         print(f"Failed to post GitHub notification issue: {e}")
 
 
-def run_batch(max_attempts=25, delay_seconds=60):
+def run_batch(max_runtime_seconds=340 * 60, delay_seconds=60):
     validate_config()
     compute_client, network_client, identity_client = get_oci_client()
     compartment_id = TENANCY_OCID
@@ -178,15 +191,21 @@ def run_batch(max_attempts=25, delay_seconds=60):
         },
     )
 
-    print(f"🚀 Starting provision batch of up to {max_attempts} attempts (every {delay_seconds}s)...")
-    for attempt in range(1, max_attempts + 1):
+    start_time = time.monotonic()
+    deadline = start_time + max_runtime_seconds
+    minutes = max_runtime_seconds / 60
+    print(f"🚀 Polling for {SHAPE} for up to {minutes:.0f} min (every {delay_seconds}s)...")
+
+    attempt = 0
+    while True:
+        attempt += 1
         timestamp = time.strftime("%X")
-        print(f"[{timestamp}] Attempt #{attempt}/{max_attempts}: Requesting {SHAPE}...", end=" ", flush=True)
+        print(f"[{timestamp}] Attempt #{attempt}: Requesting {SHAPE}...", end=" ", flush=True)
         try:
             response = compute_client.launch_instance(launch_details)
             instance = response.data
             print(f"\n✅ SUCCESS! Instance created! State: {instance.lifecycle_state}, OCID: {instance.id}")
-            
+
             time.sleep(15)
             public_ip = "Pending (check OCI Console)"
             try:
@@ -200,25 +219,38 @@ def run_batch(max_attempts=25, delay_seconds=60):
 
             print(f"🎉 Instance Public IP: {public_ip}")
             notify_github_success(public_ip, instance.id)
+            set_github_output("provisioned", "true")
             return True
 
         except oci.exceptions.ServiceError as e:
             if "Out of host capacity" in e.message or e.status == 500 or "InternalError" in e.code:
                 print(f"⏳ Host full. Retrying in {delay_seconds}s...")
             elif "LimitExceeded" in e.code or "TooManyRequests" in e.code:
-                print(f"⚠️ Rate limit. Waiting {delay_seconds * 2}s...")
+                print(f"⚠️ Rate limit. Backing off {delay_seconds * 2}s...")
                 time.sleep(delay_seconds)
             else:
                 print(f"\n❌ OCI Service Error ({e.status} / {e.code}): {e.message}")
         except Exception as e:
             print(f"\n❌ Unexpected error: {e}")
 
-        if attempt < max_attempts:
-            time.sleep(delay_seconds)
+        # Stop if the next attempt (plus its delay) would run past our budget.
+        if time.monotonic() + delay_seconds >= deadline:
+            break
+        time.sleep(delay_seconds)
 
-    print(f"\nCompleted {max_attempts} attempts in this run. Exiting cleanly until next run.")
+    elapsed_min = (time.monotonic() - start_time) / 60
+    print(f"\nCompleted {attempt} attempts in {elapsed_min:.0f} min. Exiting cleanly until next run.")
+    set_github_output("provisioned", "false")
     return False
 
 
 if __name__ == "__main__":
-    run_batch(max_attempts=25, delay_seconds=60)
+    try:
+        max_minutes = float(os.environ.get("MAX_RUNTIME_MINUTES", "340"))
+    except ValueError:
+        max_minutes = 340.0
+    try:
+        delay = int(os.environ.get("DELAY_SECONDS", "60"))
+    except ValueError:
+        delay = 60
+    run_batch(max_runtime_seconds=int(max_minutes * 60), delay_seconds=delay)
