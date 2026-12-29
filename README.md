@@ -23,6 +23,7 @@ Automated 24/7 background provisioner running via **GitHub Actions** to claim an
 > make public.
 
 ### Optional tuning (repo *Variables*, Settings > Secrets and variables > Actions)
+- `SUBNET_ID` — *(Optional)* OCID of a specific public subnet to launch the instance into (e.g. `ocid1.subnet.oc1.ap-hyderabad-1...`). If unset, the script auto-discovers the first available public subnet in your tenancy. Must be a public subnet in the same region/compartment that allows public IP assignment.
 - `MAX_RUNTIME_MINUTES` — how long each run polls (default `340`; keep under the 350-min job timeout).
 - `DELAY_SECONDS` — seconds between attempts (default `60`).
 

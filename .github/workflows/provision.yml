@@ -50,6 +50,8 @@ jobs:
           OCI_REGION: ${{ vars.OCI_REGION || secrets.OCI_REGION || 'ap-hyderabad-1' }}
           SSH_PUBLIC_KEY: ${{ vars.SSH_PUBLIC_KEY || secrets.SSH_PUBLIC_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Explicit subnet configuration
+          SUBNET_ID: ${{ vars.SUBNET_ID || secrets.SUBNET_ID }}
           # How long each run keeps polling. Keep this a bit under the job timeout above.
           MAX_RUNTIME_MINUTES: ${{ vars.MAX_RUNTIME_MINUTES || '340' }}
           # Seconds between attempts (rate-limit friendly).
